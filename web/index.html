@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Batchline — LLM inference optimization simulator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>:root{--bg:#fafafa;--surface:#fff;--muted:#f4f4f5;--text:#18181b;--sub:#52525b;--border:#e4e4e7;--accent:#0f766e}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--text);font-size:14px;line-height:1.5}
+.mono{font-family:"IBM Plex Mono",ui-monospace,monospace}
+nav{display:flex;align-items:center;gap:16px;padding:0 24px;height:56px;background:var(--surface);border-bottom:1px solid var(--border)}
+.logo{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px}
+.logo svg{color:var(--accent)}
+nav .links{display:flex;gap:4px;margin-left:16px}
+nav .links span{padding:6px 12px;border-radius:6px;color:var(--sub);font-size:13px}
+nav .links span.active{background:var(--muted);color:var(--text);font-weight:500}
+nav .right{margin-left:auto;display:flex;gap:8px;align-items:center}
+.badge{font-size:11px;font-family:"IBM Plex Mono",monospace;border:1px solid var(--border);border-radius:999px;padding:3px 10px;color:var(--sub);background:var(--surface)}
+main{display:grid;grid-template-columns:300px 1fr 320px;gap:16px;padding:16px;max-width:1440px;margin:0 auto}
+@media(max-width:1100px){main{grid-template-columns:1fr}}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px}
+.panel h2{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--sub);margin-bottom:12px;display:flex;align-items:center;gap:8px}
+.panel h2 svg{color:var(--accent)}
+label{display:block;font-size:12px;color:var(--sub);margin:12px 0 4px}
+label:first-of-type{margin-top:0}
+input[type=range]{width:100%;accent-color:var(--accent)}
+input[type=text],select,textarea{width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:6px;font:inherit;font-size:13px;background:var(--surface);color:var(--text)}
+.val{font-family:"IBM Plex Mono",monospace;font-size:12px;color:var(--text);float:right}
+button{background:var(--accent);color:#fff;border:1px solid var(--accent);border-radius:6px;padding:8px 14px;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+button.secondary{background:var(--surface);color:var(--text);border-color:var(--border)}
+button:hover{opacity:.9}
+.row{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{text-align:left;color:var(--sub);font-weight:500;padding:6px 8px;border-bottom:1px solid var(--border);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+td{padding:6px 8px;border-bottom:1px solid var(--muted);vertical-align:top}
+td.num,th.num{text-align:right;font-family:"IBM Plex Mono",monospace}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:16px}
+.kpi{border:1px solid var(--border);border-radius:8px;padding:12px}
+.kpi .k{font-size:11px;color:var(--sub);text-transform:uppercase;letter-spacing:.05em}
+.kpi .v{font-family:"IBM Plex Mono",monospace;font-size:20px;font-weight:600;margin-top:2px}
+.kpi .d{font-size:11px;color:var(--sub)}
+.note{font-size:12px;color:var(--sub);border-top:1px solid var(--muted);padding-top:12px;margin-top:16px}
+.tag{display:inline-block;font-size:11px;font-family:"IBM Plex Mono",monospace;padding:1px 7px;border-radius:999px;border:1px solid var(--border);color:var(--sub)}
+.tag.acc{color:var(--accent);border-color:var(--accent)}
+.log{font-family:"IBM Plex Mono",monospace;font-size:12px;white-space:pre-wrap;word-break:break-word}
+footer{max-width:1440px;margin:0 auto;padding:0 16px 24px;color:var(--sub);font-size:12px}
+</style>
+</head>
+<body>
+<nav>
+  <div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="13" height="4" rx="1"/><rect x="3" y="16" width="8" height="4" rx="1"/></svg>Batchline</div>
+  <div class="links"><span class="active">Simulator</span><span>KV cache</span><span>Quantization</span><span>Speculative</span></div>
+  <div class="right"><span class="badge">simulator — not a GPU kernel</span><span class="badge">v0.1.0</span></div>
+</nav>
+<main>
+  <section class="panel">
+    <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h10M4 18h13"/></svg>Workload &amp; engine</h2>
+    <label>Requests <span class="val" id="v-req">64</span></label>
+    <input type="range" id="req" min="8" max="256" step="8" value="64">
+    <label>Max batch size <span class="val" id="v-batch">16</span></label>
+    <input type="range" id="batch" min="1" max="64" step="1" value="16">
+    <label>Mean prompt tokens <span class="val" id="v-prompt">768</span></label>
+    <input type="range" id="prompt" min="128" max="4096" step="64" value="768">
+    <label>Mean output tokens <span class="val" id="v-output">96</span></label>
+    <input type="range" id="output" min="16" max="512" step="16" value="96">
+    <label>Shared prefix tokens <span class="val" id="v-prefix">512</span></label>
+    <input type="range" id="prefix" min="0" max="2048" step="64" value="512">
+    <label>Quantization scheme</label>
+    <select id="quant">
+      <option value="1.00">FP16 (1.00x assumed decode)</option>
+      <option value="1.55">INT8 weights (1.55x assumed)</option>
+      <option value="1.70" selected>INT8 weights + INT8 KV (1.70x assumed)</option>
+      <option value="2.35">INT4 weights + INT8 KV (2.35x assumed)</option>
+    </select>
+    <label>Speculative acceptance alpha <span class="val" id="v-alpha">0.70</span></label>
+    <input type="range" id="alpha" min="0" max="0.95" step="0.05" value="0.7">
+    <div class="row"><button id="run">Run simulation</button><button class="secondary" id="sweep">Batch sweep</button></div>
+    <p class="note">Same cost model as the Python core: step = base + decode-batch term, prefill at a fixed token rate, chunked prefill, decode-first scheduling. Quantization multipliers are labelled planning assumptions, not kernel measurements.</p>
+  </section>
+
+  <section class="panel">
+    <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 20h18M6 20V10m6 10V4m6 16v-8"/></svg>Results</h2>
+    <div class="kpis">
+      <div class="kpi"><div class="k">Throughput</div><div class="v" id="k-tput">—</div><div class="d">output tok/s</div></div>
+      <div class="kpi"><div class="k">TTFT p95</div><div class="v" id="k-ttft">—</div><div class="d">ms, simulated</div></div>
+      <div class="kpi"><div class="k">TPOT p50</div><div class="v" id="k-tpot">—</div><div class="d">ms / token</div></div>
+      <div class="kpi"><div class="k">KV prefix hit</div><div class="v" id="k-hit">—</div><div class="d">blocks reused</div></div>
+    </div>
+    <div id="chart"></div>
+    <table style="margin-top:16px"><thead><tr><th>Configuration</th><th class="num">Throughput</th><th class="num">TTFT p95</th><th class="num">TPOT p50</th><th class="num">Makespan</th></tr></thead>
+    <tbody id="rows"></tbody></table>
+    <p class="note">Static batching waits for the slowest sequence in each fixed batch; continuous batching admits a new request the step a slot frees. Both use identical cost assumptions, so the gap is scheduling, not hardware.</p>
+  </section>
+
+  <aside class="panel">
+    <h2><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M10 10v10"/></svg>Inspector</h2>
+    <div id="inspector" class="log">Run the simulation.</div>
+    <h2 style="margin-top:24px">KV blocks (first request)</h2>
+    <div id="blocks"></div>
+    <p class="note">Block size 16 tokens. Shared-prefix blocks are reference-counted and reused across requests; tail blocks are copy-on-write. Eviction is LRU over unreferenced cached blocks.</p>
+  </aside>
+</main>
+<footer>Batchline is a CPU-side simulator of scheduling and KV-cache accounting. It runs no GPU kernel and makes no hardware performance claims. Python core, tests and docs: see the repository README.</footer>
+<script>
+// Deterministic PRNG so runs are reproducible in the browser.
+function rng(seed){let s=seed>>>0;return()=>{s=(s*1664525+1013904223)>>>0;return s/4294967296}}
+function workload(n,promptMean,outputMean){
+  const r=rng(11),reqs=[];let now=0;
+  for(let i=0;i<n;i++){now+=(-Math.log(1-r())/20)*1000;
+    const prompt=Math.max(64,Math.round(promptMean*(0.4+r()*1.4)));
+    const output=Math.max(8,Math.round(outputMean*(0.3+r()*1.5)));
+    reqs.push({id:i,arrival:now,prompt,output,prefilled:0,generated:0,first:null,done:null});}
+  return reqs;
+}
+const CFG={baseStep:4,decodePerSeq:0.35,prefillPerMs:180,tokensPerStep:4096};
+function simulate(reqsIn,maxBatch,decodeSpeedup){
+  const reqs=reqsIn.map(r=>({...r,prefilled:0,generated:0,first:null,done:null}));
+  let now=0,steps=0;const waiting=[],running=[];let idx=0;
+  const sorted=[...reqs].sort((a,b)=>a.arrival-b.arrival);
+  while(idx<sorted.length||waiting.length||running.length){
+    while(idx<sorted.length&&sorted[idx].arrival<=now)waiting.push(sorted[idx++]);
+    if(!waiting.length&&!running.length){now=sorted[idx].arrival;continue}
+    const decoding=running.filter(r=>r.prefilled>=r.prompt);
+    let budget=CFG.tokensPerStep-decoding.length;
+    const prefill=[];
+    for(const r of running.filter(r=>r.prefilled<r.prompt)){
+      if(budget<=0)break;const c=Math.min(budget,r.prompt-r.prefilled);prefill.push([r,c]);budget-=c;}
+    while(waiting.length&&running.length<maxBatch&&budget>0){
+      const r=waiting.shift();running.push(r);
+      const c=Math.min(budget,r.prompt);prefill.push([r,c]);budget-=c;}
+    const prefillTokens=prefill.reduce((a,[,c])=>a+c,0);
+    const decodeMs=(CFG.baseStep+decoding.length*CFG.decodePerSeq)/decodeSpeedup;
+    const dur=prefillTokens?prefillTokens/CFG.prefillPerMs+decodeMs:decodeMs;
+    const end=now+dur;
+    for(const [r,c] of prefill){r.prefilled+=c;
+      if(r.prefilled>=r.prompt&&r.first===null){r.first=end;r.generated=Math.max(r.generated,1)}}
+    for(const r of decoding){r.generated++;
+      if(r.generated>=r.output)r.done=end;}
+    for(let i=running.length-1;i>=0;i--){
+      const r=running[i];
+      if(r.done===null&&r.first!==null&&r.generated>=r.output)r.done=end;
+      if(r.done!==null)running.splice(i,1);}
+    now=end;steps++;if(steps>200000)break;
+  }
+  const done=reqs.filter(r=>r.done!==null);
+  const makespan=Math.max(...done.map(r=>r.done));
+  const out=done.reduce((a,r)=>a+r.generated,0);
+  const pct=(arr,p)=>{const s=[...arr].sort((a,b)=>a-b);return s[Math.min(s.length-1,Math.round(p/100*(s.length-1)))]};
+  return{throughput:out/(makespan/1000),makespan,steps,
+    ttft95:pct(done.map(r=>r.first-r.arrival),95),
+    tpot50:pct(done.filter(r=>r.generated>1).map(r=>(r.done-r.first)/(r.generated-1)),50),
+    completed:done.length};
+}
+function staticBaseline(reqsIn,batchSize,decodeSpeedup){
+  const sorted=[...reqsIn].sort((a,b)=>a.arrival-b.arrival);let clock=0,out=0;const e2e=[];
+  for(let i=0;i<sorted.length;i+=batchSize){const batch=sorted.slice(i,i+batchSize);
+    clock=Math.max(clock,...batch.map(r=>r.arrival));
+    clock+=batch.reduce((a,r)=>a+r.prompt,0)/CFG.prefillPerMs;
+    clock+=Math.max(...batch.map(r=>r.output))*(CFG.baseStep+batch.length*CFG.decodePerSeq)/decodeSpeedup;
+    for(const r of batch){e2e.push(clock-r.arrival);out+=r.output}}
+  const s=[...e2e].sort((a,b)=>a-b);
+  return{throughput:out/(clock/1000),makespan:clock,ttft95:null,tpot50:null,e2e50:s[Math.floor(s.length/2)]};
+}
+function speculative(alpha){
+  let best={gamma:0,speedup:1};
+  for(let g=1;g<=16;g++){const e=alpha===1?g+1:(1-Math.pow(alpha,g+1))/(1-alpha);
+    const sp=e/(1+g*0.1);if(sp>best.speedup)best={gamma:g,speedup:sp,expected:e}}
+  return best;
+}
+const $=id=>document.getElementById(id);
+function bind(id,vid,fmt){const el=$(id);const upd=()=>$(vid).textContent=fmt(+el.value);el.addEventListener('input',upd);upd()}
+bind('req','v-req',v=>v);bind('batch','v-batch',v=>v);bind('prompt','v-prompt',v=>v);
+bind('output','v-output',v=>v);bind('prefix','v-prefix',v=>v);bind('alpha','v-alpha',v=>v.toFixed(2));
+function fmt(v,d=1){return v===null||v===undefined?'—':v.toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:d})}
+function run(){
+  const n=+$('req').value,batch=+$('batch').value,prompt=+$('prompt').value,
+        output=+$('output').value,prefix=+$('prefix').value,
+        speedup=+$('quant').value,alpha=+$('alpha').value;
+  const reqs=workload(n,prompt,output);
+  const cont=simulate(reqs,batch,speedup);
+  const stat=staticBaseline(reqs,8,speedup);
+  const spec=speculative(alpha);
+  // Prefix-hit estimate: shared full blocks / total prompt blocks.
+  const block=16,sharedBlocks=Math.floor(Math.min(prefix,prompt)/block);
+  const totalBlocks=Math.ceil(prompt/block);
+  const hit=totalBlocks?Math.max(0,(n-1)*sharedBlocks)/(n*totalBlocks):0;
+  $('k-tput').textContent=fmt(cont.throughput,0);
+  $('k-ttft').textContent=fmt(cont.ttft95,0);
+  $('k-tpot').textContent=fmt(cont.tpot50,1);
+  $('k-hit').textContent=(hit*100).toFixed(1)+'%';
+  const rows=[
+    [`Continuous, batch ${batch}`,cont],
+    ['Static, batch 8',stat],
+  ];
+  $('rows').innerHTML=rows.map(([name,r])=>`<tr><td>${name}</td><td class="num">${fmt(r.throughput,0)} tok/s</td><td class="num">${r.ttft95?fmt(r.ttft95,0)+' ms':'—'}</td><td class="num">${r.tpot50?fmt(r.tpot50,1)+' ms':'—'}</td><td class="num">${fmt(r.makespan,0)} ms</td></tr>`).join('');
+  const max=Math.max(cont.throughput,stat.throughput);
+  const bar=(label,v,y)=>`<text x="0" y="${y+13}" font-size="12" fill="#52525b">${label}</text>
+    <rect x="130" y="${y}" width="${Math.max(2,420*v/max)}" height="18" rx="3" fill="var(--accent)" opacity="${label.startsWith('Static')?0.35:1}"/>
+    <text x="${138+420*v/max}" y="${y+13}" font-size="12" font-family="IBM Plex Mono" fill="#18181b">${fmt(v,0)} tok/s</text>`;
+  $('chart').innerHTML=`<svg width="100%" height="76" viewBox="0 0 640 76" role="img" aria-label="Throughput comparison">${bar('Continuous',cont.throughput,8)}${bar('Static',stat.throughput,42)}</svg>`;
+  $('inspector').textContent=
+`completed        ${cont.completed}/${n}
+steps            ${cont.steps}
+makespan         ${fmt(cont.makespan,0)} ms (simulated)
+decode speedup   ${speedup.toFixed(2)}x (assumption)
+speculative      alpha=${alpha.toFixed(2)} gamma=${spec.gamma}
+                 E[tokens/step]=${spec.expected?spec.expected.toFixed(2):'1.00'}
+                 modelled speedup=${spec.speedup.toFixed(2)}x
+                 (draft cost 0.1x target)`;
+  // KV block map for a representative request
+  const blocks=Math.min(96,totalBlocks);let cells='';
+  for(let i=0;i<blocks;i++){
+    const shared=i<sharedBlocks;
+    cells+=`<rect x="${(i%24)*13}" y="${Math.floor(i/24)*13}" width="11" height="11" rx="2" fill="${shared?'var(--accent)':'#d4d4d8'}"/>`;}
+  $('blocks').innerHTML=`<svg width="312" height="${Math.ceil(blocks/24)*13}" role="img" aria-label="KV block map">${cells}</svg>
+    <div style="font-size:12px;color:var(--sub);margin-top:6px"><span class="tag acc">shared prefix</span> <span class="tag">private</span> ${totalBlocks} blocks / request</div>`;
+}
+function sweep(){
+  const reqs=workload(+$('req').value,+$('prompt').value,+$('output').value);
+  const speedup=+$('quant').value;
+  $('rows').innerHTML=[1,2,4,8,16,32,64].map(b=>{
+    const r=simulate(reqs,b,speedup);
+    return `<tr><td>Continuous, batch ${b}</td><td class="num">${fmt(r.throughput,0)} tok/s</td><td class="num">${fmt(r.ttft95,0)} ms</td><td class="num">${fmt(r.tpot50,1)} ms</td><td class="num">${fmt(r.makespan,0)} ms</td></tr>`;
+  }).join('');
+}
+$('run').addEventListener('click',run);
+$('sweep').addEventListener('click',sweep);
+run();
+</script>
+</body>
+</html>
